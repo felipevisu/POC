@@ -1,0 +1,10 @@
+{
+  "name": "@code-mode/backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.ts",
+    "check": "node backend.ts && SELFCHECK=1 PORT=3999 node server.ts && tsc -p ."
+  },
+  "devDependencies": { "@types/node": "^26.6.7", "typescript": "^7.0.2" }
+}

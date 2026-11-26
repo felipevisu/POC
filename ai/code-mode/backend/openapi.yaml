@@ -1,0 +1,120 @@
+openapi: 3.1.0
+info:
+  title: Fake Sales Backend
+  version: 1.0.0
+  description: |
+    Deterministic fake sales data (fixed seed). Same data the eval tools use.
+    Run: `npm start` inside backend/ (env STORES=1..20, default 5; PORT default 3000).
+    Revenue of a sale row = qty * price.
+
+    Scale: every path can also be called as `/scale/{n}/...` (n = 1..20) to pick the
+    number of stores per request, e.g. `/scale/20/stores`. Invalid n returns 400.
+servers:
+  - url: http://localhost:3000
+paths:
+  /dataset:
+    get:
+      operationId: getDataset
+      summary: Full dataset (ground truth for the evals). Not exposed to the models as a tool.
+      responses:
+        "200":
+          description: Everything the other endpoints serve
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stores, salesmen, products, sales]
+                properties:
+                  stores: { type: array, items: { $ref: "#/components/schemas/Store" } }
+                  salesmen: { type: array, items: { $ref: "#/components/schemas/Salesman" } }
+                  products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  sales:
+                    type: object
+                    description: Keyed by "{salesmanId}:{month}", e.g. "m1:2026-11"
+                    additionalProperties: { type: array, items: { $ref: "#/components/schemas/Sale" } }
+  /stores:
+    get:
+      operationId: listStores
+      summary: List all stores.
+      responses:
+        "200":
+          description: Stores
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Store" } }
+  /stores/{storeId}/salesmen:
+    get:
+      operationId: listSalesmen
+      summary: List the salesmen of one store (empty array for an unknown store).
+      parameters:
+        - { name: storeId, in: path, required: true, schema: { type: string, example: s1 } }
+      responses:
+        "200":
+          description: Salesmen
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Salesman" } }
+  /salesmen/{salesmanId}/sales:
+    get:
+      operationId: getSales
+      summary: Get one salesman's sale rows for a month.
+      parameters:
+        - { name: salesmanId, in: path, required: true, schema: { type: string, example: m1 } }
+        - { name: month, in: query, required: true, schema: { type: string, enum: ["2026-10", "2026-11"] } }
+      responses:
+        "200":
+          description: Sale rows
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Sale" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /products/{productId}:
+    get:
+      operationId: getProduct
+      summary: Get a product's name and category by id.
+      parameters:
+        - { name: productId, in: path, required: true, schema: { type: string, example: p1 } }
+      responses:
+        "200":
+          description: Product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: Bad input or unknown id
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties: { error: { type: string } }
+  schemas:
+    Store:
+      type: object
+      required: [id, name]
+      properties: { id: { type: string, example: s1 }, name: { type: string, example: Downtown } }
+    Salesman:
+      type: object
+      required: [id, name, storeId]
+      properties:
+        id: { type: string, example: m1 }
+        name: { type: string, example: Ana Silva }
+        storeId: { type: string, example: s1 }
+    Sale:
+      type: object
+      required: [productId, qty, price]
+      properties:
+        productId: { type: string, example: p3 }
+        qty: { type: integer, minimum: 1, maximum: 5 }
+        price: { type: number }
+    Product:
+      type: object
+      required: [id, name, category]
+      properties:
+        id: { type: string, example: p1 }
+        name: { type: string, example: Laptop }
+        category: { type: string, enum: [electronics, furniture, apparel] }

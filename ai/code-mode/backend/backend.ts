@@ -1,4 +1,4 @@
-// Fake sales backend. Same API is exposed as tools (traditional) and as a sandbox API (code mode).
+// Fake sales backend data. Served over HTTP by server.ts; the modes reach it only through that API.
 // Generated from a fixed seed: the same storeCount always yields the same data, so answers are known.
 
 export type Store = { id: string; name: string };

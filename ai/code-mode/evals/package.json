@@ -1,0 +1,13 @@
+{
+  "name": "@code-mode/evals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval": "node --env-file-if-exists=.env eval.ts",
+    "report": "node report.ts",
+    "chat": "node --env-file-if-exists=.env chat.ts",
+    "check": "node tasks.ts > /dev/null && node grade.ts && tsc -p ."
+  },
+  "dependencies": { "@code-mode/codemode": "file:../codemode", "@code-mode/traditional": "file:../traditional" },
+  "devDependencies": { "@types/node": "^26.6.7", "typescript": "^7.0.2" }
+}

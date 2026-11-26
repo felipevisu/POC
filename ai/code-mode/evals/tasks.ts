@@ -1,13 +1,32 @@
 // Task suite: from a 1-call control (traditional should win) to fan-out + aggregation (code mode should win).
 // Answers are JSON objects keyed by name, so the grader doesn't depend on the order the model lists things in.
-import type { Data, Month, Sale } from "./backend.ts";
+// Shapes of the backend's /dataset response (contract: backend/openapi.yaml).
+export type Sale = { productId: string; qty: number; price: number };
+export type Month = "2026-10" | "2026-11";
+export type Data = {
+  stores: { id: string; name: string }[];
+  salesmen: { id: string; name: string; storeId: string }[];
+  products: { id: string; name: string; category: string }[];
+  sales: Record<string, Sale[]>; // key: `${salesmanId}:${month}`
+};
+
+export const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:3000";
+export const MAX_STORES = 20; // mirrors the backend's limit; /scale/21 returns 400
+export async function loadDataset(scale: number): Promise<Data> {
+  const r = await fetch(`${BACKEND_URL}/scale/${scale}/dataset`).catch((e) => {
+    throw new Error(`backend unreachable at ${BACKEND_URL} — start it with \`npm start\` in backend/ (${e.cause?.code ?? e})`);
+  });
+  const body = await r.json();
+  if (!r.ok) throw new Error(`scale ${scale}: ${body.error}`);
+  return body;
+}
 
 export type Task = { id: string; prompt: (d: Data) => string; expected: (d: Data) => unknown };
 
 const JSON_ONLY = "Reply with ONLY the JSON, no prose, no code fences.";
-const revenue = (rows: Sale[]) => rows.reduce((t, s) => t + s.qty * s.price, 0);
-const salesOf = (d: Data, salesmanIds: string[], month: Month) => salesmanIds.flatMap((id) => d.sales[`${id}:${month}`]);
-const productName = (d: Data, id: string) => d.products.find((p) => p.id === id)!.name;
+export const revenue = (rows: Sale[]) => rows.reduce((t, s) => t + s.qty * s.price, 0);
+export const salesOf = (d: Data, salesmanIds: string[], month: Month) => salesmanIds.flatMap((id) => d.sales[`${id}:${month}`]);
+export const productName = (d: Data, id: string) => d.products.find((p) => p.id === id)!.name;
 
 // Rank descending and refuse ties inside the top n, so every task has exactly one right answer.
 function topN<T>(items: T[], score: (x: T) => number, n: number): T[] {
@@ -70,10 +89,12 @@ ${JSON_ONLY}
   },
 ];
 
-// Self-check: `node tasks.ts` — every task has one unambiguous answer at every scale the eval may use.
+// Self-check (needs the backend running): `node tasks.ts` — every task has one unambiguous answer at every scale the eval may use.
 if (import.meta.main) {
-  const { createBackend, MAX_STORES } = await import("./backend.ts");
-  for (let n = 1; n <= MAX_STORES; n++) for (const t of TASKS) t.expected(createBackend(n).data);
-  console.log(JSON.stringify(TASKS.find((t) => t.id === "growth")!.expected(createBackend(2).data), null, 1));
+  for (let n = 1; n <= MAX_STORES; n++) {
+    const d = await loadDataset(n);
+    for (const t of TASKS) t.expected(d);
+  }
+  console.log(JSON.stringify(TASKS.find((t) => t.id === "growth")!.expected(await loadDataset(2)), null, 1));
   console.log(`ok — ${TASKS.length} tasks unambiguous at scales 1..${MAX_STORES}`);
 }

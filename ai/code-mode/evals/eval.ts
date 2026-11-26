@@ -1,17 +1,11 @@
 // Eval runner: every mode x task x scale, N runs each. One JSONL line per run, summary table at the end.
+// Needs the backend running (BACKEND_URL, default http://localhost:3000).
 // Usage: npm run eval -- --runs 5 --modes traditional --tasks growth,lookup --scales 2,5,20 --model anthropic/claude-haiku-4.5
 import { appendFileSync, mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { createBackend, type Api } from "./backend.ts";
-import { collectNumbers, ERROR_TYPES, grade } from "./grade.ts";
-import { TASKS } from "./tasks.ts";
-import { runCodeMode, runTraditional } from "./modes.ts";
-
-type Runner = (args: { api: Api; prompt: string; model: string }) => Promise<any>;
-const MODES: Record<string, Runner> = {
-  traditional: runTraditional,
-  codeMode: runCodeMode,
-};
+import { ERROR_TYPES } from "./grade.ts";
+import { MODES, runOnce, type Row } from "./run.ts";
+import { loadDataset, TASKS, type Data } from "./tasks.ts";
 
 const { values: opts } = parseArgs({
   options: {
@@ -28,7 +22,9 @@ const tasks = opts.tasks.split(",").map((id) => TASKS.find((t) => t.id === id) ?
 const scales = opts.scales.split(",").map(Number);
 for (const m of modes) if (!MODES[m]) fail(`unknown mode: ${m} (have: ${Object.keys(MODES)})`);
 if (!(runs >= 1)) fail("--runs must be >= 1");
-scales.forEach((n) => createBackend(n)); // validates range before spending anything
+// Fetching ground truth up front also checks the backend is up and every scale is valid, before spending anything.
+const datasets = new Map<number, Data>();
+for (const n of scales) datasets.set(n, await loadDataset(n).catch((e) => fail(e.message)));
 
 function fail(msg: string): never {
   console.error(msg);
@@ -40,47 +36,16 @@ const outFile = `results/${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl
 const total = runs * modes.length * tasks.length * scales.length;
 console.log(`${total} runs (${opts.model}) -> ${outFile}`);
 
-type Row = Record<string, any>;
 const rows: Row[] = [];
 let i = 0;
 for (const scale of scales) {
   for (const task of tasks) {
     for (const mode of modes) {
       for (let run = 1; run <= runs; run++) {
-        // Fresh backend per run: identical data, no state leaking between runs.
-        const { api: rawApi, data } = createBackend(scale);
-        let backendCalls = 0;
-        const api = Object.fromEntries(Object.entries(rawApi).map(([k, fn]) => [k, (...a: any[]) => (backendCalls++, (fn as any)(...a))])) as Api;
-        const known = new Set([...data.stores, ...data.salesmen, ...data.products].flatMap((x) => [x.name, x.id]).concat(data.products.map((p) => p.category)));
-        const expected = task.expected(data);
-        const row: Row = { mode, task: task.id, scale, run, model: opts.model };
-        const start = performance.now();
-        try {
-          const r = await MODES[mode]({ api, prompt: task.prompt(data), model: opts.model });
-          const steps: any[] = r.steps;
-          const toolOutputs = steps.flatMap((s) => s.toolResults.map((t: any) => t.output));
-          const g = grade(r.text, expected, known, collectNumbers(toolOutputs));
-          const costs = steps.map((s) => Number(s.providerMetadata?.gateway?.cost)).filter(Number.isFinite);
-          Object.assign(row, {
-            pass: g.pass,
-            ...g.errors,
-            seconds: (performance.now() - start) / 1000,
-            steps: steps.length,
-            backendCalls,
-            toolCalls: steps.reduce((n, s) => n + s.toolCalls.length, 0),
-            toolErrors: steps.reduce((n, s) => n + (s.content ?? []).filter((c: any) => c.type === "tool-error").length, 0),
-            inputTokens: r.totalUsage.inputTokens ?? 0,
-            outputTokens: r.totalUsage.outputTokens ?? 0,
-            cachedTokens: r.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
-            // shortcut: relies on the gateway reporting providerMetadata.gateway.cost; null means it didn't
-            costUsd: costs.length ? costs.reduce((a, b) => a + b, 0) : null,
-            finishReason: r.finishReason,
-            reply: r.text,
-          });
-        } catch (e) {
-          // A crashed run is a failed run, not a reason to lose the others.
-          Object.assign(row, { pass: false, crashed: String(e), seconds: (performance.now() - start) / 1000 });
-        }
+        // The backend is read-only and deterministic, so runs can't leak state into each other.
+        const data = datasets.get(scale)!;
+        const { row: result } = await runOnce({ mode, scale, prompt: task.prompt(data), model: opts.model, data, expected: task.expected(data) });
+        const row: Row = { mode, task: task.id, scale, run, model: opts.model, ...result };
         rows.push(row);
         appendFileSync(outFile, JSON.stringify(row) + "\n");
         console.log(`[${++i}/${total}] ${mode} ${task.id} scale=${scale} run=${run}: ${row.crashed ? "CRASH " + row.crashed.slice(0, 120) : row.pass ? "pass" : "FAIL"} ${row.seconds.toFixed(1)}s ${row.inputTokens ?? "-"} in-tok`);

@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Mode Chat</title>
+<style>
+  :root {
+    --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e2dc;
+    --accent: #2f5fd0; --accent-ink: #ffffff; --trad: #2f5fd0; --code: #b2541a;
+    --pass: #1f7a4a; --fail: #b3261e; --soft: #efeee9; --scrim: #1d1d1b66;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1e1e1c; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
+      --accent: #7c9cff; --accent-ink: #10131c; --trad: #7c9cff; --code: #f0a066; --pass: #5cc98c; --fail: #ff8a80; --soft: #262624; --scrim: #000a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  .brand { margin-right: auto; }
+  h1 { font-size: 20px; margin: 0; line-height: 1.2; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .scale { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  select { padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; font-size: 13px; }
+  .btn { border: 0; border-radius: 8px; padding: 9px 16px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .btn.ghost { background: var(--soft); color: var(--ink); border: 1px solid var(--line); }
+
+  /* Chat */
+  #log { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+  .empty { margin: auto; color: var(--muted); text-align: center; max-width: 440px; }
+  .empty .btn { margin-top: 16px; }
+  .msg { max-width: 1280px; width: 100%; margin: 0 auto; }
+  .user { background: var(--soft); border-radius: 10px; padding: 10px 14px; white-space: pre-wrap; }
+  .user details { margin-top: 8px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  .bot { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--trad); border-radius: 10px; padding: 14px; }
+  .bot.codeMode { border-top-color: var(--code); }
+  .head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .mode { font-weight: 600; }
+  .mode.traditional { color: var(--trad); } .mode.codeMode { color: var(--code); }
+  .badge { border-radius: 4px; padding: 1px 6px; font-weight: 600; font-size: 11px; border: 1px solid currentColor; }
+  .badge.pass { color: var(--pass); } .badge.fail { color: var(--fail); } .badge.graded { color: var(--pass); font-weight: 500; }
+  pre { margin: 0; font: 13px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .box { background: var(--soft); border-radius: 6px; padding: 10px; max-height: 420px; overflow: auto; }
+  .user .box { background: var(--panel); }
+  .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .stats b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .err { color: var(--fail); }
+  details { margin-top: 10px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .call { margin-top: 8px; border-left: 2px solid var(--line); padding-left: 10px; }
+  .call .name { font: 11px var(--mono); color: var(--muted); margin-bottom: 4px; }
+  .pending { color: var(--muted); font-size: 13px; }
+  form { border-top: 1px solid var(--line); background: var(--panel); padding: 14px 24px; display: flex; gap: 10px; }
+  textarea { flex: 1; resize: none; height: 46px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+
+  /* Question bank modal */
+  dialog { width: min(1040px, calc(100vw - 32px)); height: min(720px, calc(100vh - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); }
+  dialog::backdrop { background: var(--scrim); }
+  .modal { display: grid; grid-template-columns: 300px 1fr; grid-template-rows: auto 1fr; height: 100%; }
+  .modal-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .modal-head h2 { font-size: 20px; margin: 0; }
+  .close { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 6px 8px; border-radius: 6px; }
+  .close:hover { background: var(--soft); }
+  .list { border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .list button { text-align: left; border: 1px solid transparent; background: none; color: var(--ink); padding: 9px 10px; border-radius: 6px; display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .list button:hover { background: var(--soft); }
+  .list button[aria-selected="true"] { background: var(--soft); border-color: var(--line); font-weight: 600; }
+  .list .group { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 12px 10px 4px; }
+  .detail { overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px; }
+  .detail h3 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+  .detail .title { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; }
+  .detail p { margin: 0; }
+  .why { border-left: 3px solid var(--code); padding: 2px 0 2px 12px; }
+  .detail .actions { margin-top: auto; display: flex; gap: 10px; justify-content: flex-end; padding-top: 4px; }
+
+  /* Guide modal */
+  .tabs { border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .tabs button { text-align: left; border: 1px solid transparent; background: none; color: var(--ink); padding: 9px 10px; border-radius: 6px; font-size: 13px; }
+  .tabs button:hover { background: var(--soft); }
+  .tabs button[aria-selected="true"] { background: var(--soft); border-color: var(--line); font-weight: 600; }
+  .guide { overflow-y: auto; padding: 20px 24px; max-width: 760px; }
+  .guide h3 { font-size: 20px; margin: 0 0 10px; }
+  .guide h4 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 22px 0 8px; }
+  .guide p, .guide ul { margin: 0 0 10px; }
+  .guide li { margin-bottom: 4px; }
+  .guide code { font: 13px var(--mono); background: var(--soft); padding: 1px 4px; border-radius: 4px; }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 4px; font-size: 13px; }
+  .flow span { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; padding: 5px 9px; }
+  .flow .llm { border-color: var(--accent); }
+  .flow i { font-style: normal; color: var(--muted); }
+  .flow .loop { border-style: dashed; }
+  .note { font-size: 13px; color: var(--muted); }
+  .tool { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+  .tool .sig { font: 13px var(--mono); font-weight: 600; }
+  .tool .ep { font: 13px var(--mono); color: var(--muted); margin: 2px 0 6px; }
+  .tool pre { margin-top: 6px; }
+  table.metrics { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.metrics td { border-top: 1px solid var(--line); padding: 7px 8px 7px 0; vertical-align: top; }
+  table.metrics td:first-child { font-weight: 600; white-space: nowrap; padding-right: 16px; }
+
+  @media (max-width: 760px) {
+    .tabs { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; overflow-x: auto; }
+    .guide { padding: 16px; }
+    header { padding: 12px 16px; }
+    .pair { grid-template-columns: 1fr; }
+    #log { padding: 16px; } form { padding: 12px 16px; }
+    .modal { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
+    .list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 200px; }
+    .detail { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>Code Mode Chat</h1>
+      <div class="sub">Traditional vs Code mode, side by side · <span id="model">loading…</span></div>
+    </div>
+    <label class="scale">Stores <select id="scale"></select></label>
+    <button class="btn ghost" type="button" data-open-guide>Guide</button>
+    <button class="btn ghost" type="button" data-open-bank>Question bank</button>
+  </header>
+
+  <div id="log" aria-live="polite">
+    <div class="empty" id="empty">
+      Every question is answered by <b>Traditional</b> (left) and <b>Code mode</b> (right) at the same time.
+      Each one starts fresh: there's no memory between messages.<br>
+      <button class="btn" type="button" data-open-bank>Browse the question bank</button>
+    </div>
+  </div>
+
+  <form id="form">
+    <textarea id="input" placeholder="Ask about stores, salesmen, sales…" aria-label="Your question"></textarea>
+    <button class="btn" id="send">Ask</button>
+  </form>
+</div>
+
+<dialog id="bank" aria-labelledby="bank-title">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="bank-title">Question bank</h2>
+      <button class="close" type="button" aria-label="Close" data-close>×</button>
+    </div>
+    <div class="list" id="list" role="listbox" aria-label="Questions"></div>
+    <div class="detail" id="detail"></div>
+  </div>
+</dialog>
+
+<dialog id="guide" aria-labelledby="guide-title">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="guide-title">Guide</h2>
+      <button class="close" type="button" aria-label="Close" data-close>×</button>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Guide sections">
+      <button type="button" role="tab" data-tab="problem" aria-selected="true">The problem</button>
+      <button type="button" role="tab" data-tab="modes">The two modes</button>
+      <button type="button" role="tab" data-tab="tools">Tools</button>
+      <button type="button" role="tab" data-tab="metrics">Reading the results</button>
+    </div>
+
+    <section class="guide" data-panel="problem" role="tabpanel">
+      <h3>The problem</h3>
+      <p>An LLM agent normally uses tools <b>one call at a time</b>. The model asks for a tool, waits for the result, reads it, and decides the next call. Every result is added to its context window.</p>
+      <p>That works for a single lookup, but it breaks down when a question needs <b>many calls plus math</b>. Take "for each store, which salesman grew the most from October to November, and what were their top products?" At 20 stores that's about 330 tool calls:</p>
+      <ul>
+        <li><b>Tokens:</b> every sale row of every salesman ends up in the context, and gets re-read on every step.</li>
+        <li><b>Time:</b> each call is a full round-trip through the model.</li>
+        <li><b>Errors:</b> the model has to add up hundreds of <code>qty × price</code> products and rank them in its head. LLMs are bad at that.</li>
+      </ul>
+      <h4>The idea behind code mode</h4>
+      <p>Let the model <b>write a program</b> instead. It writes one script that calls the tools in a loop, sums and sorts in real code, and returns only the final result. The intermediate data never enters the model's context.</p>
+      <h4>What this POC tests</h4>
+      <ul>
+        <li>Same model, same 4 tools, same backend (over HTTP), same questions. The only difference is <b>how</b> the model reaches the tools.</li>
+        <li>The data is fake but generated from a fixed seed, so every graded question has one known right answer.</li>
+        <li><b>Hypothesis:</b> code mode wins on fan-out and aggregation (growth, top-by-category). Traditional wins or ties on a single lookup, the control.</li>
+        <li>Scale (number of stores) is the knob: as it grows, traditional's cost should grow much faster than code mode's.</li>
+      </ul>
+    </section>
+
+    <section class="guide" data-panel="modes" role="tabpanel" hidden>
+      <h3>The two modes</h3>
+      <h4>Traditional (tool calling)</h4>
+      <div class="flow"><span>Question</span><i>→</i><span class="llm">LLM</span><i>→</i><span class="loop">tool call → backend → result into context → LLM</span><i>× N</i><i>→</i><span>Answer</span></div>
+      <p>The model sees the 4 tools directly. One call per step, up to 150 steps. Every result goes through the model.</p>
+      <h4>Code mode</h4>
+      <div class="flow"><span>Question</span><i>→</i><span class="llm">LLM</span><i>→</i><span>writes a script</span><i>→</i><span class="loop">sandbox runs it: N calls, loops, sums</span><i>→</i><span>only the return value</span><i>→</i><span class="llm">LLM</span><i>→</i><span>Answer</span></div>
+      <p>The model sees one tool, <code>code_mode</code>. It writes JavaScript that calls <code>tools.listStores()</code>, <code>tools.getSales()</code> and so on inside a <b>QuickJS sandbox</b> (from <code>@ai-sdk/code-mode</code>). The 4 tools can only be called from the script, not by the model directly. Up to 20 steps, so it has room to fix a broken script.</p>
+      <h4>Side by side</h4>
+      <table class="metrics">
+        <tr><td></td><td><b>Traditional</b></td><td><b>Code mode</b></td></tr>
+        <tr><td>Model sees</td><td>4 tools</td><td>1 tool (<code>code_mode</code>) plus TS signatures of the 4</td></tr>
+        <tr><td>Calls per LLM step</td><td>a few (parallel calls allowed)</td><td>hundreds, inside one script</td></tr>
+        <tr><td>Who does the math</td><td>the model, in its head</td><td>the script</td></tr>
+        <tr><td>What enters the context</td><td>every tool result</td><td>only the script's return value</td></tr>
+        <tr><td>Extra cost</td><td>none</td><td>a bigger prompt and the script-writing step</td></tr>
+      </table>
+      <p class="note">In this chat, both modes get the same question at the same time: Traditional on the left, Code mode on the right.</p>
+    </section>
+
+    <section class="guide" data-panel="tools" role="tabpanel" hidden>
+      <h3>Tools</h3>
+      <p>Both modes get these exact 4 tools (<code>traditional/tools.ts</code> and <code>codemode/tools.ts</code>). Each one is a thin HTTP client of one backend endpoint (<code>backend/openapi.yaml</code>). In code mode, the script calls them as <code>await tools.name({...})</code>.</p>
+      <div class="tool">
+        <div class="sig">listStores({}) → Store[]</div>
+        <div class="ep">GET /stores</div>
+        <div>List all stores.</div>
+        <pre>[{ "id": "s1", "name": "Downtown" }, …]</pre>
+      </div>
+      <div class="tool">
+        <div class="sig">listSalesmen({ storeId }) → Salesman[]</div>
+        <div class="ep">GET /stores/{storeId}/salesmen</div>
+        <div>List the salesmen of one store (8 per store). Unknown store → empty list.</div>
+        <pre>[{ "id": "m1", "name": "Ana Silva", "storeId": "s1" }, …]</pre>
+      </div>
+      <div class="tool">
+        <div class="sig">getSales({ salesmanId, month }) → Sale[]</div>
+        <div class="ep">GET /salesmen/{salesmanId}/sales?month=2026-11</div>
+        <div>One salesman's sale rows for a month (<code>2026-10</code> or <code>2026-11</code>), 5 to 15 rows. Revenue of a row = <code>qty × price</code>. This is the tool that fans out: one call per salesman per month.</div>
+        <pre>[{ "productId": "p3", "qty": 2, "price": 412 }, …]</pre>
+      </div>
+      <div class="tool">
+        <div class="sig">getProduct({ productId }) → Product</div>
+        <div class="ep">GET /products/{productId}</div>
+        <div>A product's name and category (12 products: electronics, furniture, apparel). Sale rows only carry the id, so naming or grouping by category needs this.</div>
+        <pre>{ "id": "p1", "name": "Laptop", "category": "electronics" }</pre>
+      </div>
+      <h4>Data model</h4>
+      <div class="flow"><span>Store</span><i>1 → 8</i><span>Salesman</span><i>1 → many, per month</i><span>Sale</span><i>many → 1</i><span>Product</span></div>
+      <p class="note">There's no "list everything" tool on purpose: any company-wide answer has to be built from many small calls, which is exactly what this POC measures.</p>
+    </section>
+
+    <section class="guide" data-panel="metrics" role="tabpanel" hidden>
+      <h3>Reading the results</h3>
+      <table class="metrics">
+        <tr><td>PASS / FAIL</td><td>Graded questions only. The reply is parsed as JSON and compared with the expected answer, field by field (numbers within 0.01).</td></tr>
+        <tr><td>time</td><td>Wall-clock time for the whole answer.</td></tr>
+        <tr><td>tokens in / out</td><td>Total tokens across every LLM step. "In" grows with every tool result traditional reads, so it's the number to watch.</td></tr>
+        <tr><td>LLM steps</td><td>Round-trips to the model.</td></tr>
+        <tr><td>tool calls</td><td>Calls the <b>model</b> made. In code mode that's usually 1 (<code>code_mode</code>).</td></tr>
+        <tr><td>backend calls</td><td>HTTP requests that actually hit the backend. In code mode, these come from inside the script.</td></tr>
+        <tr><td>cost</td><td>As reported by the AI Gateway, when it reports it.</td></tr>
+        <tr><td>step cap hit</td><td>The run stopped at the step limit (150 traditional, 20 code mode) before finishing.</td></tr>
+      </table>
+      <h4>Why a graded answer failed</h4>
+      <table class="metrics">
+        <tr><td>format</td><td>The reply isn't parseable JSON.</td></tr>
+        <tr><td>fabricated_entity</td><td>A name that doesn't exist in the backend.</td></tr>
+        <tr><td>wrong_selection</td><td>A real entity, but the wrong one (or the wrong rank).</td></tr>
+        <tr><td>arithmetic_error</td><td>A wrong number that appears in no tool output: computed wrong or made up.</td></tr>
+        <tr><td>misattribution</td><td>A wrong number copied from some tool output: right data, wrong place.</td></tr>
+        <tr><td>incomplete</td><td>An expected key or item is missing.</td></tr>
+      </table>
+    </section>
+  </div>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const LABEL = { traditional: "Traditional", codeMode: "Code mode" };
+const ERRORS = ["format", "fabricated_entity", "wrong_selection", "arithmetic_error", "misattribution", "incomplete"];
+let busy = false, questions = [], selected = null;
+
+for (let n = 1; n <= 20; n++) $("#scale").append(new Option(`${n}`, n, n === 5, n === 5));
+$("#scale").onchange = loadBank;
+document.querySelectorAll("[data-open-bank]").forEach((b) => b.onclick = () => $("#bank").showModal());
+document.querySelectorAll("[data-open-guide]").forEach((b) => b.onclick = () => $("#guide").showModal());
+for (const dlg of document.querySelectorAll("dialog")) {
+  dlg.querySelector("[data-close]").onclick = () => dlg.close();
+  dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); }; // click on backdrop
+}
+document.querySelectorAll("[data-tab]").forEach((t) => t.onclick = () => {
+  document.querySelectorAll("[data-tab]").forEach((x) => x.setAttribute("aria-selected", x === t));
+  document.querySelectorAll("[data-panel]").forEach((p) => p.hidden = p.dataset.panel !== t.dataset.tab);
+});
+
+const json = (v) => JSON.stringify(v, null, 2);
+const scaleText = () => `${$("#scale").value} store${$("#scale").value === "1" ? "" : "s"}`;
+
+// Expected answers depend on the data, so the bank is reloaded whenever the scale changes.
+async function loadBank() {
+  try {
+    const r = await fetch(`/api/questions?scale=${$("#scale").value}`).then((r) => r.json());
+    if (r.error) throw new Error(r.error);
+    $("#model").textContent = r.model;
+    questions = r.questions;
+    renderList();
+    select(questions.find((q) => q.id === selected) ?? questions[0]);
+  } catch (e) {
+    $("#list").replaceChildren(el("div", "err", `Couldn't load questions: ${e.message}`));
+    $("#detail").replaceChildren();
+  }
+}
+
+function renderList() {
+  const groups = [["Eval tasks (graded)", questions.filter((q) => q.graded)], ["Free questions", questions.filter((q) => !q.graded)]];
+  $("#list").replaceChildren(...groups.flatMap(([name, qs]) => [el("div", "group", name), ...qs.map((q) => {
+    const b = el("button"); b.type = "button"; b.role = "option"; b.dataset.id = q.id;
+    b.append(el("span", null, q.label.replace(/^Eval: /, "")));
+    b.onclick = () => select(q);
+    return b;
+  })]));
+}
+
+function select(q) {
+  if (!q) return;
+  selected = q.id;
+  document.querySelectorAll("#list button").forEach((b) => b.setAttribute("aria-selected", b.dataset.id === q.id));
+  const d = $("#detail");
+  const section = (title, ...children) => { const s = el("section"); s.append(el("h3", null, title), ...children); return s; };
+  const title = el("div", "title"); title.append(el("span", null, q.label.replace(/^Eval: /, "")));
+  if (q.graded) title.append(el("span", "badge graded", "graded"));
+  const prompt = el("div", "box"); prompt.append(el("pre", null, q.prompt));
+  const expected = el("div", "box"); expected.append(el("pre", null, json(q.expected)));
+  const actions = el("div", "actions");
+  const askBtn = el("button", "btn", "Ask this question"); askBtn.type = "button"; askBtn.disabled = busy;
+  askBtn.onclick = () => { $("#bank").close(); ask(q.prompt, q); };
+  actions.append(askBtn);
+  d.replaceChildren(
+    title,
+    section("Question", prompt),
+    section("Why this question", el("p", "why", q.why)),
+    section(`Expected answer · ${scaleText()}${q.graded ? "" : " · for reference, not graded"}`, expected),
+    actions,
+  );
+  d.scrollTop = 0;
+}
+
+function pretty(text) {
+  const s = (text ?? "").replace(/```(json)?/g, "").trim();
+  try { return json(JSON.parse(s)); } catch { return text ?? ""; }
+}
+
+function render(card, r) {
+  card.replaceChildren();
+  const head = el("div", "head");
+  head.append(el("span", `mode ${r.mode}`, LABEL[r.mode]));
+  if (r.pass === true) head.append(el("span", "badge pass", "PASS"));
+  if (r.pass === false && !r.crashed && !r.error) head.append(el("span", "badge fail", "FAIL"));
+  card.append(head);
+  if (r.error || r.crashed) { card.append(el("pre", "err", r.error ?? r.crashed)); return; }
+  const reply = el("div", "box"); reply.append(el("pre", null, pretty(r.reply))); card.append(reply);
+
+  const stats = el("div", "stats");
+  const stat = (k, v) => { const s = el("span", null, `${k} `); s.append(el("b", null, v)); stats.append(s); };
+  stat("time", `${r.seconds.toFixed(1)}s`);
+  stat("tokens in", r.inputTokens.toLocaleString()); stat("out", r.outputTokens.toLocaleString());
+  stat("LLM steps", r.steps); stat("tool calls", r.toolCalls); stat("backend calls", r.backendCalls);
+  if (r.costUsd != null) stat("cost", `$${r.costUsd.toFixed(4)}`);
+  if (r.finishReason === "stop-condition") stat("⚠", "step cap hit");
+  card.append(stats);
+
+  if (r.pass === false) {
+    const errs = ERRORS.filter((k) => r[k] > 0).map((k) => `${k} ×${r[k]}`);
+    if (errs.length) card.append(el("div", "stats err", errs.join("  ")));
+  }
+  if (r.trace?.length) {
+    const d = el("details"); d.append(el("summary", null, `Tool calls (${r.trace.length})`));
+    for (const c of r.trace.slice(0, 200)) {
+      const call = el("div", "call"); call.append(el("div", "name", c.tool));
+      call.append(el("pre", null, typeof c.input?.js === "string" ? c.input.js : JSON.stringify(c.input)));
+      d.append(call);
+    }
+    if (r.trace.length > 200) d.append(el("div", "pending", `…and ${r.trace.length - 200} more`));
+    card.append(d);
+  }
+}
+
+// q: the bank question, when asked from the bank (sent by id so graded ones are graded against the exact prompt).
+async function ask(prompt, q) {
+  if (busy || !prompt.trim()) return;
+  busy = true; $("#send").disabled = true;
+  $("#empty")?.remove();
+  const scale = Number($("#scale").value);
+
+  const user = el("div", "msg user", prompt);
+  if (q) {
+    const d = el("details"); d.append(el("summary", null, `Expected answer · ${scaleText()}${q.graded ? " · graded" : ""}`));
+    const box = el("div", "box"); box.append(el("pre", null, json(q.expected))); d.append(box);
+    user.append(d);
+  }
+  const pair = el("div", "msg pair");
+  $("#log").append(user, pair);
+  user.scrollIntoView({ behavior: "smooth" });
+
+  // Both modes run in parallel; each card fills in as soon as its own answer arrives.
+  await Promise.all(["traditional", "codeMode"].map(async (m) => {
+    const card = el("div", `bot ${m}`); card.append(el("div", "pending", `${LABEL[m]} is working…`));
+    pair.append(card);
+    try {
+      const r = await fetch("/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: m, scale, prompt, questionId: q?.id }) }).then((r) => r.json());
+      render(card, { mode: m, ...r });
+    } catch (e) { render(card, { mode: m, error: e.message }); }
+  }));
+  busy = false; $("#send").disabled = false;
+}
+
+$("#form").onsubmit = (e) => { e.preventDefault(); const t = $("#input").value; $("#input").value = ""; ask(t); };
+$("#input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#form").requestSubmit(); } };
+loadBank();
+</script>
+</body>
+</html>
