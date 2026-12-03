@@ -30,6 +30,37 @@ Reset all data (stock, orders, payments, Temporal history): `docker compose down
 
 ## Temporal saga
 
+```mermaid
+flowchart TD
+    start([Start Saga]) --> s1[Step 1: create_order]
+    s1 -->|Success| s2[Step 2: reserve_stock]
+    s2 -->|Success| s3[Step 3: charge_payment]
+    s3 -->|Success| s4[Step 4: approve_order<br/><i>retried until it succeeds</i>]
+    s4 --> s5[Step 5: notify_customer]
+    s5 -->|Success| ok([End: COMPLETED])
+    s5 -->|Failure| warn([End: COMPLETED_WITH_WARNINGS])
+
+    s3 -->|Failure| c3[refund_payment]
+    s2 -->|Failure| c2[release_stock]
+    c3 --> c2
+    c2 --> c1[cancel_order]
+    c1 --> comp([End: COMPENSATED])
+    s1 -->|Failure| failed([End: FAILED])
+
+    classDef step fill:#d3f5d3,stroke:#3fa34d,color:#1f2328
+    classDef undo fill:#ffd6e0,stroke:#d6336c,color:#1f2328
+    classDef terminal fill:#dde6ff,stroke:#3b5bdb,color:#1f2328
+    classDef bad fill:#ffd6d6,stroke:#cf222e,color:#1f2328
+    classDef warning fill:#fff3bf,stroke:#9a6700,color:#1f2328
+    class s1,s2,s3,s4,s5 step
+    class c1,c2,c3 undo
+    class start,ok terminal
+    class failed,comp bad
+    class warn warning
+```
+
+Green: steps. Pink: compensations, run in reverse order of the steps that registered them (each compensation is registered just before its step, so a failed step is "undone" too, which is a no-op).
+
 Flow (`checkout-temporal/workflow.py`):
 
 1. `create_order` → order `PENDING` (compensation: `cancel_order`)
@@ -53,15 +84,13 @@ Final results: `COMPLETED`, `COMPLETED_WITH_WARNINGS`, `COMPENSATED`, `FAILED` (
 3. Click **Start Workflow** (the first click after typing may only leave the editor; click again).
 4. Go back to **Workflows** and open the run: **Timeline** charts each step over time (a retried step shows `↻ 2` and is ~1s long: Temporal waits at least ~1s between attempts), **Event History → Compact** lists one row per step with attempts and errors (easiest to read), **Pending Activities** the attempt in progress, **Result** the final status.
 
-Example: payment fails (`"fail": {"payment": "fail"}`) → `COMPENSATED`.
+Happy path (`{"product_id": 1, "quantity": 1, "amount": 100}`) → `COMPLETED`: the five steps run in order.
 
-**Timeline**: the red bar is the failed `charge_payment`, followed by the three compensations in reverse order.
+![Temporal UI timeline of a completed run: create_order, reserve_stock, charge_payment, approve_order, notify_customer](screenshots/success.png)
 
-![Temporal UI timeline: create_order, reserve_stock, charge_payment failed (red), then refund_payment, release_stock, cancel_order](docs/images/temporal-timeline-payment-fails.png)
+Payment fails (`"fail": {"payment": "fail"}`) → `COMPENSATED`: the red bar is the failed `charge_payment`, followed by the compensations in reverse order (`refund_payment`, `release_stock`, `cancel_order`).
 
-**Event History → Compact** (sorted Ascending): one row per step, with attempt and result or failure message.
-
-![Temporal UI event history in compact view: one row per activity, charge_payment highlighted in red with "payment answered 503"](docs/images/temporal-compact-payment-fails.png)
+![Temporal UI timeline of a compensated run: charge_payment failed in red, then refund_payment, release_stock, cancel_order](screenshots/payment-failure.png)
 
 ### Input
 
