@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step-by-step checkout</title>
+<style>
+  :root { --ok:#1a7f37; --okbg:#dafbe1; --bad:#cf222e; --badbg:#ffebe9; --run:#0969da; --runbg:#ddf4ff; --mute:#6e7781; --line:#d0d7de; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; color: #1f2328; background: #f6f8fa; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 24px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--mute); margin: 0 0 24px; }
+  .controls { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 24px; }
+  button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; border: 0; padding: 10px 22px; background: #1f883d; color: #fff; }
+  button:disabled { background: #94d3a2; cursor: wait; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--run); outline-offset: 2px; }
+  label.opt { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+
+  .flow { display: flex; align-items: stretch; }
+  .arrow { align-self: center; font-size: 26px; color: var(--mute); padding: 0 10px; }
+  .box { flex: 1; background: #fff; border: 2px solid var(--line); border-radius: 12px; padding: 16px; min-height: 200px;
+         display: flex; flex-direction: column; gap: 10px; transition: border-color .2s, background .2s; }
+  .box h2 { font-size: 20px; margin: 0; }
+  .box .svc { color: var(--mute); font-size: 13px; margin-top: -8px; }
+  .box.run { border-color: var(--run); background: var(--runbg); }
+  .box.ok { border-color: var(--ok); background: var(--okbg); }
+  .box.bad { border-color: var(--bad); background: var(--badbg); }
+  .box.skip { opacity: .5; }
+  .failopt { color: var(--bad); font-weight: 600; cursor: pointer; }
+  .steps { list-style: none; margin: auto 0 0; padding: 0; display: grid; gap: 4px; }
+  .steps li { display: flex; justify-content: space-between; gap: 8px; }
+  .run-dot { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .run-dot { animation: none; } .box { transition: none; } }
+
+  .result { margin-top: 28px; }
+  .banner { font-size: 20px; font-weight: 700; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; }
+  .banner.ok { background: var(--okbg); color: var(--ok); } .banner.bad { background: var(--badbg); color: var(--bad); }
+  .state { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card b { display: block; font-size: 13px; color: var(--mute); font-weight: 600; }
+  .card span { font-size: 20px; font-weight: 600; }
+  .warn { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+  .warn li { background: #fff8c5; border: 1px solid #d4a72c; border-radius: 8px; padding: 8px 12px; }
+  .events { margin-top: 36px; }
+  .events h2 { font-size: 20px; margin: 0 0 10px; }
+  .events ol { list-style: none; margin: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  .events li { display: grid; grid-template-columns: 36px 110px 120px 1fr; gap: 12px; padding: 8px 14px; border-top: 1px solid #eaeef2; align-items: baseline; }
+  .events li:first-child { border-top: 0; }
+  .events .n { color: var(--mute); font-variant-numeric: tabular-nums; }
+  .events time { color: var(--mute); font-family: ui-monospace, monospace; font-size: 13px; }
+  .events li.ok .what { color: var(--ok); } .events li.bad .what { color: var(--bad); font-weight: 600; }
+  .events li.end { background: #f6f8fa; font-weight: 600; }
+  .events li.empty { display: block; padding: 12px 14px; color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Step-by-step checkout</h1>
+  <p class="sub">Tick “fail” on a box and run. The flow stops at the first error and nothing is undone.</p>
+
+  <div class="controls">
+    <button id="go">▶ Run checkout</button>
+    <label class="opt"><input type="checkbox" id="payFirst"> charge before reserving stock</label>
+  </div>
+
+  <div class="flow" id="flow"></div>
+
+  <section class="result" id="result" aria-live="polite"></section>
+
+  <section class="events">
+    <h2>Timeline of this run</h2>
+    <ol id="events"><li class="empty">Run a checkout to see every state change, in order.</li></ol>
+  </section>
+</main>
+<script>
+const DELAY = 1.5;  // seconds per step
+const BOX = {
+  orders: { title: "Order", steps: { "create order": "create", "approve order": "approve" } },
+  inventory: { title: "Inventory", steps: { "reserve stock": "reserve" } },
+  payment: { title: "Payment", steps: { "charge": "charge" } },
+  notification: { title: "Notification", steps: { "notify": "notify customer" } },
+};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const flowOf = payFirst => payFirst ? ["orders", "payment", "inventory", "notification"] : ["orders", "inventory", "payment", "notification"];
+const order = () => flowOf($("payFirst").checked);
+const stateOf = (log, svc) => { const m = log.filter(e => e.service === svc).pop(); return !m ? "skip" : m.ok === null ? "run" : m.ok ? "ok" : "bad"; };
+const ICON = { ok: "✓", bad: "✗", run: "…", skip: "–" };
+const failing = new Set();
+
+// log = null: idle (before any run); otherwise color each box by its last log entry
+function drawBoxes(log = null) {
+  $("flow").innerHTML = order().map((svc, i) => {
+    const b = BOX[svc];
+    const mine = (log || []).filter(e => e.service === svc);
+    const last = mine[mine.length - 1];
+    const cls = !log ? "" : !last ? "skip" : last.ok === null ? "run" : last.ok ? "ok" : "bad";
+    const steps = Object.entries(b.steps).map(([action, label]) => {
+      const e = mine.find(e => e.action === action);
+      const st = !log ? "" : !e ? "—" : e.ok === null ? `<span class="run-dot">running…</span>`
+        : e.ok ? "✓ ok" : `✗ ${e.status ?? "error"}`;
+      return `<li><span>${label}</span><span>${st}</span></li>`;
+    }).join("");
+    return (i ? `<span class="arrow" aria-hidden="true">→</span>` : "") + `
+      <div class="box ${cls}">
+        <h2>${b.title}</h2><div class="svc">${svc}</div>
+        <label class="failopt"><input type="checkbox" data-svc="${svc}" ${failing.has(svc) ? "checked" : ""}> fail</label>
+        <ul class="steps">${steps}</ul>
+      </div>`;
+  }).join("");
+  $("flow").querySelectorAll("input[data-svc]").forEach(c => c.onchange = () =>
+    c.checked ? failing.add(c.dataset.svc) : failing.delete(c.dataset.svc));
+}
+
+async function showResult(saga) {
+  const stoppedAt = saga.log.find(e => !e.ok);
+  const banner = saga.status === "COMPLETED"
+    ? `<div class="banner ok">✓ Checkout completed</div>`
+    : `<div class="banner bad">✗ Stopped at ${BOX[stoppedAt.service].title} (${esc(BOX[stoppedAt.service].steps[stoppedAt.action])}): ${esc(stoppedAt.detail?.detail ?? stoppedAt.detail)}</div>`;
+  if (!saga.order_id) { $("result").innerHTML = banner + "<p>No order was created.</p>"; return; }
+
+  const s = await fetch(`/orders/${saga.order_id}/state`).then(r => r.json());
+  const notified = s.notifications.length > 0;
+  const warn = [];
+  if (s.payment?.status === "CHARGED" && !s.reservation) warn.push("Customer was charged, but no stock is reserved.");
+  if (s.reservation && s.payment?.status !== "CHARGED") warn.push("Stock is stuck on an order that was never paid.");
+  if (s.order.status === "PENDING" && (s.reservation || s.payment)) warn.push("Order is stuck in PENDING.");
+  if (s.order.status === "APPROVED" && !notified) warn.push("Order approved, but the customer was never notified.");
+
+  $("result").innerHTML = banner + `
+    <div class="state">
+      <div class="card"><b>Order #${s.order.id}</b><span>${esc(s.order.status)}</span></div>
+      <div class="card"><b>Inventory</b><span>${s.reservation ? `reserved (${s.reservation.quantity})` : "nothing reserved"}</span></div>
+      <div class="card"><b>Payment</b><span>${s.payment ? esc(s.payment.status) : "nothing charged"}</span></div>
+      <div class="card"><b>Notification</b><span>${notified ? "customer notified" : "not sent"}</span></div>
+    </div>
+    ${warn.length ? `<ul class="warn">${warn.map(w => `<li>⚠ ${w}</li>`).join("")}</ul>` : ""}`;
+}
+
+// what each successful call changed, in words
+const CHANGED = {
+  "create order": d => `order #${d.id} created → ${d.status}`,
+  "reserve stock": d => `${d.quantity} unit(s) of product ${d.product_id} reserved`,
+  "charge": d => `payment ${d.status} (${d.amount})`,
+  "approve order": d => `order #${d.id} → ${d.status}`,
+  "notify": d => `customer notified: “${d.message}”`,
+};
+const hhmmss = iso => new Date(iso).toLocaleTimeString([], { hour12: false }) + "." + String(new Date(iso).getMilliseconds()).padStart(3, "0");
+
+// one event per finished step (the in-progress step shows only in its box), plus a final row with the outcome
+function drawEvents(saga) {
+  const ev = [];
+  for (const e of saga.log) {
+    const who = BOX[e.service].title, label = BOX[e.service].steps[e.action];
+    if (e.ok !== null) ev.push({ at: e.finished_at, who, cls: e.ok ? "ok" : "bad",
+      what: e.ok ? `✓ ${CHANGED[e.action](e.detail)}` : `✗ ${label} failed (${e.status ?? "no response"}): ${esc(e.detail?.detail ?? e.detail)}` });
+  }
+  if (saga.status !== "RUNNING") {
+    const last = saga.log[saga.log.length - 1];
+    ev.push({ at: last?.finished_at, who: "Checkout", cls: "end",
+      what: saga.status === "COMPLETED" ? "end: checkout completed" : `end: stopped here (${saga.status}), nothing was undone` });
+  }
+  $("events").innerHTML = ev.map((x, i) => `
+    <li class="${x.cls}"><span class="n">${i + 1}</span><time>${x.at ? hhmmss(x.at) : ""}</time><b>${x.who}</b><span class="what">${x.what}</span></li>`).join("");
+}
+
+$("payFirst").onchange = () => drawBoxes();
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  $("result").innerHTML = "";
+  try {
+    let saga = await fetch("/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      product_id: 1, quantity: 1, amount: 100, payment_first: $("payFirst").checked, fail: [...failing], delay: DELAY,
+    }) }).then(r => r.json());
+    drawBoxes([]);
+    drawEvents(saga);
+    while (saga.status === "RUNNING") {
+      await new Promise(r => setTimeout(r, 250));
+      saga = await fetch(`/sagas/${saga.id}`).then(r => r.json());
+      drawBoxes(saga.log);
+      drawEvents(saga);
+    }
+    await showResult(saga);
+  } catch (e) {
+    $("result").innerHTML = `<div class="banner bad">Could not reach checkout: ${esc(e.message)}</div>`;
+  } finally {
+    $("go").disabled = false;
+  }
+};
+drawBoxes();
+</script>
+</body>
+</html>

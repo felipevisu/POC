@@ -1,0 +1,128 @@
+# one database per service: no service touches another's DB, only its HTTP API
+services:
+  orders-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+      POSTGRES_DB: orders
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders"]
+      interval: 2s
+      retries: 15
+
+  orders:
+    build: ./orders
+    ports: ["8101:8000"]
+    environment:
+      DATABASE_URL: postgresql://orders:orders@orders-db:5432/orders
+    depends_on:
+      orders-db:
+        condition: service_healthy
+
+  inventory-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inventory
+      POSTGRES_PASSWORD: inventory
+      POSTGRES_DB: inventory
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inventory"]
+      interval: 2s
+      retries: 15
+
+  inventory:
+    build: ./inventory
+    ports: ["8102:8000"]
+    environment:
+      DATABASE_URL: postgresql://inventory:inventory@inventory-db:5432/inventory
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+
+  payment-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: payment
+      POSTGRES_PASSWORD: payment
+      POSTGRES_DB: payment
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payment"]
+      interval: 2s
+      retries: 15
+
+  payment:
+    build: ./payment
+    ports: ["8103:8000"]
+    environment:
+      DATABASE_URL: postgresql://payment:payment@payment-db:5432/payment
+    depends_on:
+      payment-db:
+        condition: service_healthy
+
+  notification-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notification
+      POSTGRES_PASSWORD: notification
+      POSTGRES_DB: notification
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notification"]
+      interval: 2s
+      retries: 15
+
+  notification:
+    build: ./notification
+    ports: ["8104:8000"]
+    environment:
+      DATABASE_URL: postgresql://notification:notification@notification-db:5432/notification
+    depends_on:
+      notification-db:
+        condition: service_healthy
+
+  checkout-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: checkout
+      POSTGRES_PASSWORD: checkout
+      POSTGRES_DB: checkout
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U checkout"]
+      interval: 2s
+      retries: 15
+
+  # saga orchestrator + UI: talks to the other services only over HTTP
+  checkout:
+    build: ./checkout
+    ports: ["8105:8000"]
+    environment:
+      DATABASE_URL: postgresql://checkout:checkout@checkout-db:5432/checkout
+    depends_on:
+      checkout-db:
+        condition: service_healthy
+      orders: { condition: service_started }
+      inventory: { condition: service_started }
+      payment: { condition: service_started }
+      notification: { condition: service_started }
+
+  # --- saga with Temporal: alternative checkout, independent from the one above ---
+  temporal:
+    image: temporalio/temporal:latest
+    command: server start-dev --ip 0.0.0.0 --ui-port 8233  # in-memory dev server, UI included
+    ports: ["7233:7233", "8233:8233"]
+
+  checkout-temporal:
+    build: ./checkout-temporal
+    ports: ["8106:8000"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    restart: on-failure
+    depends_on: [temporal, orders, inventory, payment, notification]
+
+  checkout-temporal-worker:
+    build: ./checkout-temporal
+    command: python worker.py
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    restart: on-failure
+    depends_on: [temporal, orders, inventory, payment, notification]
