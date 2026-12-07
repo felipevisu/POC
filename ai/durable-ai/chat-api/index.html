@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>durable-ai — loan agent</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 0 1rem; color: #1f2328; }
+  /* the whole conversation is in the page; only the header and the input bar stay fixed */
+  header, footer { position: sticky; background: #fff; z-index: 1; }
+  header { top: 0; border-bottom: 1px solid #d0d7de; }
+  footer { bottom: 0; border-top: 1px solid #d0d7de; padding-bottom: .5rem; }
+  h1 { margin: .75rem 0 0; font-size: 1.4rem; }
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: .75rem 0; }
+  #status { font-weight: 600; padding: .15rem .6rem; border-radius: 999px; background: #dde6ff; }
+  #chat { display: flex; flex-direction: column; padding: .75rem 0; min-height: 50vh; }
+  .msg { margin: .3rem 0; padding: .5rem .8rem; border-radius: 10px; white-space: pre-wrap; max-width: 85%; align-self: flex-start; }
+  .customer { background: #d3f5d3; align-self: flex-end; }
+  .agent { background: #f6f8fa; }
+  .event { background: #fff3bf; font-size: 13px; align-self: center; text-align: center; }
+  .panel { border: 1px solid #d0d7de; border-radius: 8px; padding: .5rem .75rem; margin: .5rem 0; }
+  #error { color: #cf222e; margin: 0; }
+  #error:empty { display: none; }
+  input[type=text] { flex: 1; padding: .4rem; }
+  button { padding: .4rem .9rem; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+<h1>Loan agent</h1>
+<div class="row">
+  <button id="start">New loan</button>
+  <span id="loanId"></span>
+  <span id="customer"></span>
+  <span id="status" hidden></span>
+</div>
+</header>
+
+<div id="chat" aria-live="polite"></div>
+
+<footer>
+<p id="error" role="alert"></p>
+
+<div id="docPanel" class="panel row" hidden>
+  <label>Proof of income (image or PDF) <input type="file" id="file" accept="image/*,application/pdf"></label>
+  <button id="upload">Upload</button>
+</div>
+
+<div id="offerPanel" class="panel row" hidden>
+  <span id="offer"></span>
+  <button id="accept">Accept offer</button>
+</div>
+
+<div id="reviewPanel" class="panel row" hidden>
+  <strong>Analyst:</strong> <span id="reviewInfo"></span>
+  <button data-approved="true">Approve</button>
+  <button data-approved="false">Reject</button>
+</div>
+
+<form id="send" class="row">
+  <input type="text" id="text" placeholder="e.g. Hi, I need a loan. My CPF is 111.111.111-11" aria-label="Message" disabled>
+  <button disabled>Send</button>
+</form>
+</footer>
+
+<script>
+let loanId = location.hash.slice(1) || null, shown = 0;  // the loan id lives in the URL, so a reload reopens it
+const $ = (id) => document.getElementById(id);
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const body = await r.json();
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+}
+const post = (path, data) => api(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+
+async function act(fn) {
+  $("error").textContent = "";
+  try { await fn(); } catch (e) { $("error").textContent = e.message; }
+  refresh();
+}
+
+async function refresh() {
+  if (!loanId) return;
+  let s;
+  try { s = await api(`/loans/${loanId}`); } catch { return; }
+  $("status").textContent = s.status; $("status").hidden = false;
+  $("customer").textContent = s.customer ? `${s.customer.name} (score ${s.customer.score})` : "";
+  for (const m of s.chat.slice(shown)) {
+    const div = document.createElement("div");
+    div.className = `msg ${m.role}`; div.textContent = m.text;
+    $("chat").append(div);
+  }
+  if (s.chat.length > shown) window.scrollTo({top: document.body.scrollHeight, behavior: "smooth"});
+  shown = s.chat.length;
+  const closed = ["REJECTED", "EXPIRED", "DISBURSED"].includes(s.status);
+  $("text").disabled = $("send").querySelector("button").disabled = closed;
+  $("docPanel").hidden = s.status !== "WAITING_DOC";
+  $("offerPanel").hidden = s.status !== "OFFERED";
+  $("reviewPanel").hidden = s.status !== "REVIEW";
+  if (s.offer) {
+    const o = `${s.amount} in ${s.term}x of ${s.offer.installment} (${(s.offer.monthly_rate * 100).toFixed(1)}%/month)`;
+    $("offer").textContent = o;
+    $("reviewInfo").textContent = `${o}, income ${s.document?.income} — ${s.offer.reason}`;
+  }
+}
+
+$("start").onclick = () => act(async () => {
+  loanId = (await post("/loans")).id;
+  location.hash = loanId;
+  shown = 0; $("chat").replaceChildren(); $("loanId").textContent = loanId;
+  $("text").focus();
+});
+
+$("send").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || !loanId) return;
+  $("text").value = "";
+  act(() => post(`/loans/${loanId}/messages`, {text}));
+  setTimeout(refresh, 300);  // show the customer's message while the agent thinks
+};
+
+$("upload").onclick = () => act(async () => {
+  const f = $("file").files[0];
+  if (!f) throw new Error("choose a file first");
+  await api(`/loans/${loanId}/document`, {method: "POST", headers: {"Content-Type": f.type}, body: f});
+});
+
+$("accept").onclick = () => act(() => post(`/loans/${loanId}/accept`));
+
+$("reviewPanel").querySelectorAll("button").forEach((b) =>
+  b.onclick = () => act(() => post(`/loans/${loanId}/review`, {approved: b.dataset.approved === "true"})));
+
+$("loanId").textContent = loanId || "";
+refresh();
+setInterval(refresh, 1000);  // events (document check, analysis, timers) arrive without a customer message
+</script>
+</body>
+</html>

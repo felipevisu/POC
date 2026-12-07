@@ -1,0 +1,34 @@
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    command: server start-dev --ip 0.0.0.0 --ui-port 8233  # in-memory dev server, UI included
+    ports: ["7233:7233", "8233:8233"]
+
+  chat-api:
+    build: ./chat-api
+    ports: ["8200:8000"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      EXPIRE_SECONDS: ${EXPIRE_SECONDS:-300}  # document and offer timers
+    restart: on-failure
+    depends_on: [temporal, documents]
+
+  worker:
+    build: ./worker
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    restart: on-failure
+    depends_on: [temporal, credit, ledger, documents]
+
+  credit:
+    build: ./credit
+    ports: ["8201:8000"]
+
+  ledger:
+    build: ./ledger
+    ports: ["8202:8000"]
+
+  documents:
+    build: ./documents
+    ports: ["8203:8000"]
