@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mTLS POC</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+    button { font: inherit; padding: .5rem 1rem; margin: 0 .5rem .5rem 0; cursor: pointer; }
+    pre { background: #f3f3f3; color: #222; padding: 1rem; min-height: 5rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>mTLS POC</h1>
+  <p>Browser → BFF → <strong>mTLS</strong> → Nginx → API</p>
+  <button data-method="POST" data-url="/login">Log in</button>
+  <button data-method="GET" data-url="/bff/hello">Call API</button>
+  <button data-method="POST" data-url="/logout">Log out</button>
+  <pre id="output" aria-live="polite">Click "Call API" before logging in to see the 401.</pre>
+
+  <script>
+    const output = document.getElementById("output");
+    document.querySelectorAll("button").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const { method, url } = button.dataset;
+        try {
+          const res = await fetch(url, { method });
+          output.textContent = `${method} ${url} → ${res.status}\n\n${JSON.stringify(await res.json(), null, 2)}`;
+        } catch (err) {
+          output.textContent = `${method} ${url} failed: ${err.message}`;
+        }
+      });
+    });
+  </script>
+</body>
+</html>
